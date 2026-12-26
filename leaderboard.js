@@ -151,6 +151,12 @@
         $('playerName').blur();
     });
 
+    // Firebase allows Google sign-in from "localhost" but not from "127.0.0.1",
+    // which is the same local server under another name.
+    if (window.FIREBASE_CONFIG && location.hostname === '127.0.0.1') {
+        location.replace(location.href.replace('//127.0.0.1', '//localhost'));
+    }
+
     render();
     if (window.FIREBASE_CONFIG) {
         connect(window.FIREBASE_CONFIG).catch((error) => console.warn(error));
