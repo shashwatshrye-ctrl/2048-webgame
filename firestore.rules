@@ -1,0 +1,18 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /leaderboard/{userId} {
+      allow read: if true;
+      // Players can only write their own entry, and only raise their score.
+      // Scores are computed in the browser, so this cannot stop a determined cheater.
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['name', 'score', 'updated'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() <= 40
+        && request.resource.data.score is int
+        && request.resource.data.score > 0
+        && (resource == null || request.resource.data.score > resource.data.score);
+    }
+  }
+}

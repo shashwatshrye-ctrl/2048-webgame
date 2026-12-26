@@ -1,537 +1,268 @@
-class Game2048 {
-    constructor() {
-        this.gridSize = 4;
-        this.grid = [];
-        this.score = 0;
-        this.highScore = localStorage.getItem('2048-highscore') || 0;
-        this.moves = 0;
-        this.gameOver = false;
-        this.won = false;
-        this.history = [];
-        this.playerName = localStorage.getItem('2048-playerName') || '';
-        this.lastMergedPositions = [];
-        this.mergedPositions = [];
-        
-        // DOM elements
-        this.gameBoard = document.getElementById('gameBoard');
-        this.scoreDisplay = document.getElementById('score');
-        this.highScoreDisplay = document.getElementById('highScore');
-        this.movesDisplay = document.getElementById('moves');
-        this.newGameBtn = document.getElementById('newGameBtn');
-        this.undoBtn = document.getElementById('undoBtn');
-        this.gameOverModal = document.getElementById('gameOverModal');
-        this.modalOverlay = document.getElementById('modalOverlay');
-        this.playAgainBtn = document.getElementById('playAgainBtn');
-        this.playerNameInput = document.getElementById('playerName');
-        this.setNameBtn = document.getElementById('setNameBtn');
-        this.playerInputWrapper = document.getElementById('playerInputWrapper');
-        this.playerDisplay = document.getElementById('playerDisplay');
-        this.displayName = document.getElementById('displayName');
-        this.changeNameBtn = document.getElementById('changeNameBtn');
-        
-        this.init();
-    }
+/* Game UI: input, rendering, saving. Rules live in logic.js. */
+(function () {
+    'use strict';
 
-    init() {
-        // Set high score display
-        this.highScoreDisplay.textContent = this.highScore;
+    const Logic = window.Logic2048;
+    const Board = window.Leaderboard;
+    const $ = (id) => document.getElementById(id);
 
-        // Setup player name
-        if (this.playerName) {
-            this.showPlayerDisplay();
+    const KEYS = {
+        ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+        w: 'up', s: 'down', a: 'left', d: 'right'
+    };
+    const SLIDE_MS = 110;
+    const MAX_UNDO = 100;
+
+    const store = {
+        get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+        set(key, value) { try { localStorage.setItem(key, value); } catch { /* private mode */ } }
+    };
+
+    const boardEl = $('board');
+    const tilesEl = $('tiles');
+    const modal = $('modal');
+    const elements = new Map(); // tile id -> element
+
+    let tiles = [];
+    let state;
+    let history = [];
+    let best = Number(store.get('2048-highscore')) || 0;
+
+    function savedGame() {
+        try {
+            const data = JSON.parse(store.get('2048-state'));
+            const ok = data && Array.isArray(data.values) &&
+                data.values.length === Logic.SIZE * Logic.SIZE &&
+                data.values.every((v) => Number.isInteger(v) && v >= 0) &&
+                data.values.some(Boolean) && Array.isArray(data.history);
+            return ok ? data : null;
+        } catch {
+            return null;
         }
-
-        // Event listeners
-        this.setNameBtn.addEventListener('click', () => this.setPlayerName());
-        this.changeNameBtn.addEventListener('click', () => this.changePlayerName());
-        this.playerNameInput.addEventListener('keypress', (e) => {
-            if (e.key === 'Enter') this.setPlayerName();
-        });
-        this.newGameBtn.addEventListener('click', () => this.newGame());
-        this.undoBtn.addEventListener('click', () => this.undo());
-        this.playAgainBtn.addEventListener('click', () => this.closeModal());
-
-        // Keyboard controls
-        document.addEventListener('keydown', (e) => this.handleKeyPress(e));
-
-        // Touch controls
-        let touchStartX = 0;
-        let touchStartY = 0;
-        let touchStartTime = 0;
-
-        document.addEventListener('touchstart', (e) => {
-            touchStartX = e.touches[0].clientX;
-            touchStartY = e.touches[0].clientY;
-            touchStartTime = Date.now();
-        }, { passive: true });
-
-        document.addEventListener('touchend', (e) => {
-            const touchEndX = e.changedTouches[0].clientX;
-            const touchEndY = e.changedTouches[0].clientY;
-            const touchEndTime = Date.now();
-            const duration = touchEndTime - touchStartTime;
-            
-            // Only process if swipe duration is reasonable (not a hold)
-            if (duration < 500) {
-                this.handleSwipe(touchStartX, touchStartY, touchEndX, touchEndY);
-            }
-        }, { passive: true });
-
-        this.newGame();
     }
 
-    setPlayerName() {
-        const name = this.playerNameInput.value.trim();
-        if (name.length === 0) {
-            alert('Please enter a name');
-            return;
-        }
-        this.playerName = name;
-        localStorage.setItem('2048-playerName', name);
-        this.playerNameInput.value = '';
-        this.showPlayerDisplay();
-        this.createRipple(event);
+    function save() {
+        store.set('2048-state', JSON.stringify({ values: Logic.toValues(tiles), history, ...state }));
     }
 
-    changePlayerName() {
-        this.playerName = '';
-        localStorage.removeItem('2048-playerName');
-        this.playerInputWrapper.style.display = 'flex';
-        this.playerDisplay.style.display = 'none';
-        this.playerNameInput.focus();
-        this.createRipple(event);
+    function record() {
+        if (state.score > 0) Board.record(state.gameId, state.score);
     }
 
-    showPlayerDisplay() {
-        this.playerInputWrapper.style.display = 'none';
-        this.playerDisplay.style.display = 'flex';
-        this.displayName.textContent = this.playerName;
+    function newGame() {
+        if (state) record();
+        state = { score: 0, moves: 0, won: false, over: false, gameId: Date.now() };
+        history = [];
+        tiles = [];
+        Logic.spawn(tiles);
+        Logic.spawn(tiles);
+        closeModal();
+        renderFresh();
+        updateStats();
+        save();
     }
 
-    newGame() {
-        this.grid = Array(this.gridSize * this.gridSize).fill(0);
-        this.score = 0;
-        this.moves = 0;
-        this.gameOver = false;
-        this.won = false;
-        this.history = [];
-        this.closeModal();
-        
-        // Add two initial tiles
-        this.addNewTile();
-        this.addNewTile();
-        
-        this.updateDisplay();
-        this.render();
-    }
-
-    addNewTile() {
-        const emptyPositions = this.grid
-            .map((val, idx) => val === 0 ? idx : null)
-            .filter(val => val !== null);
-        
-        if (emptyPositions.length === 0) return false;
-        
-        const randomIndex = emptyPositions[Math.floor(Math.random() * emptyPositions.length)];
-        this.grid[randomIndex] = Math.random() < 0.9 ? 2 : 4;
-        return true;
-    }
-
-    handleKeyPress(e) {
-        if (this.gameOver && !this.won) return;
-        
-        const keyMap = {
-            'ArrowUp': 'up',
-            'ArrowDown': 'down',
-            'ArrowLeft': 'left',
-            'ArrowRight': 'right'
+    function resume(data) {
+        tiles = Logic.fromValues(data.values);
+        history = data.history;
+        state = {
+            score: Number(data.score) || 0,
+            moves: Number(data.moves) || 0,
+            won: Boolean(data.won),
+            over: !Logic.canMove(tiles),
+            gameId: data.gameId || Date.now()
         };
+        renderFresh();
+        updateStats();
+        if (state.over) showModal(false);
+    }
 
-        if (keyMap[e.key]) {
+    function move(direction) {
+        if (modal.open || state.over) return;
+        const result = Logic.move(tiles, direction);
+        if (!result.moved) return;
+
+        history.push({ values: Logic.toValues(tiles), score: state.score, moves: state.moves, won: state.won });
+        if (history.length > MAX_UNDO) history.shift();
+
+        tiles = result.tiles;
+        state.score += result.gained;
+        state.moves++;
+        const added = Logic.spawn(tiles);
+        renderMove(result, added);
+
+        const justWon = !state.won && result.merged.some((m) => m.tile.value === 2048);
+        if (justWon) state.won = true;
+        state.over = !Logic.canMove(tiles);
+
+        updateStats(result.gained);
+        save();
+
+        if (justWon || state.over) {
+            record();
+            const gameId = state.gameId;
+            const moves = state.moves;
+            setTimeout(() => {
+                // The player may have undone or restarted during the delay.
+                if (state.gameId === gameId && state.moves === moves) showModal(justWon && !state.over);
+            }, 350);
+        }
+    }
+
+    function undo() {
+        const previous = history.pop();
+        if (!previous) return;
+        tiles = Logic.fromValues(previous.values);
+        state.score = previous.score;
+        state.moves = previous.moves;
+        state.won = previous.won;
+        state.over = false;
+        closeModal();
+        renderFresh();
+        updateStats();
+        save();
+    }
+
+    function createTile(tile, extraClass) {
+        const el = document.createElement('div');
+        el.className = 'tile';
+        const inner = document.createElement('div');
+        inner.className = 'tile-inner tile-' + (tile.value > 2048 ? 'super' : tile.value);
+        if (extraClass) inner.classList.add(extraClass);
+        if (tile.value >= 1000) inner.classList.add('digits-' + String(tile.value).length);
+        inner.textContent = tile.value;
+        el.appendChild(inner);
+        place(el, tile);
+        tilesEl.appendChild(el);
+        elements.set(tile.id, el);
+    }
+
+    function place(el, tile) {
+        el.style.setProperty('--row', tile.row);
+        el.style.setProperty('--col', tile.col);
+    }
+
+    function renderFresh() {
+        tilesEl.textContent = '';
+        elements.clear();
+        tiles.forEach((t) => createTile(t, 'appear'));
+        announce();
+    }
+
+    function renderMove(result, added) {
+        const targets = new Map();
+        result.merged.forEach((m) => m.from.forEach((id) => targets.set(id, m.tile)));
+
+        // The two halves of a merge slide into place, then get removed.
+        targets.forEach((target, id) => {
+            const el = elements.get(id);
+            if (!el) return;
+            elements.delete(id);
+            place(el, target);
+            setTimeout(() => el.remove(), SLIDE_MS);
+        });
+
+        const mergedIds = new Set(result.merged.map((m) => m.tile.id));
+        result.tiles.forEach((tile) => {
+            if (mergedIds.has(tile.id)) createTile(tile, 'merge');
+            else if (tile === added) createTile(tile, 'appear');
+            else if (elements.has(tile.id)) place(elements.get(tile.id), tile);
+        });
+        announce();
+    }
+
+    function announce() {
+        const values = Logic.toValues(tiles);
+        const rows = [];
+        for (let r = 0; r < Logic.SIZE; r++) {
+            rows.push(values.slice(r * Logic.SIZE, (r + 1) * Logic.SIZE).map((v) => v || 'empty').join(', '));
+        }
+        $('announcer').textContent = rows.map((row, i) => `Row ${i + 1}: ${row}.`).join(' ');
+    }
+
+    function updateStats(gained) {
+        if (state.score > best) {
+            best = state.score;
+            store.set('2048-highscore', String(best));
+        }
+        $('score').textContent = state.score;
+        $('highScore').textContent = best;
+        $('moves').textContent = state.moves;
+        $('undoBtn').disabled = history.length === 0;
+
+        const gain = $('scoreGain');
+        gain.classList.remove('show');
+        if (gained) {
+            gain.textContent = '+' + gained;
+            void gain.offsetWidth; // restart the animation
+            gain.classList.add('show');
+        }
+    }
+
+    function showModal(won) {
+        if (modal.open) return;
+        $('modalTitle').textContent = won ? '🎉 You made 2048!' : 'Game over';
+        $('finalScore').textContent = state.score;
+        $('finalMoves').textContent = state.moves;
+        $('modalHighScore').textContent = best;
+        $('keepGoingBtn').hidden = !won;
+        $('modalUndoBtn').hidden = won || history.length === 0;
+        modal.showModal();
+    }
+
+    function closeModal() {
+        if (modal.open) modal.close();
+    }
+
+    document.addEventListener('keydown', (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest('input, textarea') || modal.open) return;
+        const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+        if (KEYS[key]) {
             e.preventDefault();
-            this.move(keyMap[e.key]);
+            move(KEYS[key]);
+        } else if (key === 'z') {
+            undo();
         }
-    }
-
-    handleSwipe(startX, startY, endX, endY) {
-        if (this.gameOver && !this.won) return;
-        
-        const diffX = endX - startX;
-        const diffY = endY - startY;
-        const minSwipeDistance = 30; // Reduced for better mobile responsiveness
-
-        // Require a minimum absolute distance to prevent accidental swipes
-        if (Math.abs(diffX) < 10 && Math.abs(diffY) < 10) {
-            return;
-        }
-
-        if (Math.abs(diffX) > Math.abs(diffY)) {
-            // Horizontal swipe
-            if (Math.abs(diffX) > minSwipeDistance) {
-                this.move(diffX > 0 ? 'right' : 'left');
-            }
-        } else {
-            // Vertical swipe
-            if (Math.abs(diffY) > minSwipeDistance) {
-                this.move(diffY > 0 ? 'down' : 'up');
-            }
-        }
-    }
-
-    move(direction) {
-        if (this.gameOver && !this.won) return;
-
-        // Save state for undo
-        this.history.push({
-            grid: this.grid.slice(),
-            score: this.score,
-            moves: this.moves
-        });
-
-        const oldGrid = this.grid.slice();
-        const oldScore = this.score;
-        
-        // Reset merged positions for this move
-        this.mergedPositions = [];
-
-        if (direction === 'left') {
-            this.moveLeft();
-        } else if (direction === 'right') {
-            this.moveRight();
-        } else if (direction === 'up') {
-            this.moveUp();
-        } else if (direction === 'down') {
-            this.moveDown();
-        }
-
-        // Check if move was valid
-        if (JSON.stringify(oldGrid) === JSON.stringify(this.grid)) {
-            this.history.pop(); // Remove saved state if no move happened
-            return;
-        }
-
-        // Add new tile if move was made
-        const added = this.addNewTile();
-        this.moves++;
-
-        // Check win condition
-        if (this.grid.includes(2048) && !this.won) {
-            this.won = true;
-            setTimeout(() => {
-                this.showGameOverModal(true);
-            }, 300);
-        }
-
-        // Check lose condition
-        if (!added && !this.canMove()) {
-            this.gameOver = true;
-            setTimeout(() => {
-                this.showGameOverModal(false);
-            }, 300);
-        }
-
-        this.updateDisplay();
-        this.render();
-    }
-
-    moveLeft() {
-        for (let i = 0; i < this.gridSize; i++) {
-            const row = this.getRow(i);
-            const compressedRow = this.compress(row);
-            const mergedRow = this.merge(compressedRow, true, i);
-            const finalRow = this.compress(mergedRow);
-            this.setRow(i, finalRow);
-        }
-    }
-
-    moveRight() {
-        for (let i = 0; i < this.gridSize; i++) {
-            const row = this.getRow(i);
-            const reversedRow = row.reverse();
-            const compressedRow = this.compress(reversedRow);
-            const mergedRow = this.merge(compressedRow, true, i);
-            const finalRow = this.compress(mergedRow);
-            this.setRow(i, finalRow.reverse());
-        }
-    }
-
-    moveUp() {
-        for (let i = 0; i < this.gridSize; i++) {
-            const col = this.getColumn(i);
-            const compressedCol = this.compress(col);
-            const mergedCol = this.merge(compressedCol, false, i);
-            const finalCol = this.compress(mergedCol);
-            this.setColumn(i, finalCol);
-        }
-    }
-
-    moveDown() {
-        for (let i = 0; i < this.gridSize; i++) {
-            const col = this.getColumn(i);
-            const reversedCol = col.reverse();
-            const compressedCol = this.compress(reversedCol);
-            const mergedCol = this.merge(compressedCol, false, i);
-            const finalCol = this.compress(mergedCol);
-            this.setColumn(i, finalCol.reverse());
-        }
-    }
-
-    compress(arr) {
-        const newArr = arr.filter(val => val !== 0);
-        const zeros = Array(this.gridSize - newArr.length).fill(0);
-        return [...newArr, ...zeros];
-    }
-
-    merge(arr, isRow = false, rowColIndex = 0) {
-        for (let i = 0; i < arr.length - 1; i++) {
-            if (arr[i] !== 0 && arr[i] === arr[i + 1]) {
-                arr[i] *= 2;
-                this.score += arr[i];
-                arr.splice(i + 1, 1);
-                arr.push(0);
-                
-                // Calculate actual grid index and accumulate merged positions
-                let gridIndex;
-                if (isRow) {
-                    gridIndex = rowColIndex * this.gridSize + i;
-                } else {
-                    gridIndex = i * this.gridSize + rowColIndex;
-                }
-                this.mergedPositions.push({
-    index: gridIndex,
-    value: arr[i]   // actual merged number (4,8,16...)
-});
-
-            }
-        }
-        return arr;
-    }
-
-    canMove() {
-        // Check if any move is possible
-        for (let i = 0; i < this.gridSize; i++) {
-            for (let j = 0; j < this.gridSize; j++) {
-                const idx = i * this.gridSize + j;
-                const val = this.grid[idx];
-                if (val === 0) return true;
-                
-                // Check right
-                if (j < this.gridSize - 1 && val === this.grid[idx + 1]) return true;
-                // Check down
-                if (i < this.gridSize - 1 && val === this.grid[idx + this.gridSize]) return true;
-            }
-        }
-        return false;
-    }
-
-    undo() {
-        if (this.history.length === 0) return;
-        
-        const prev = this.history.pop();
-        this.grid = prev.grid;
-        this.score = prev.score;
-        this.moves = prev.moves;
-        this.gameOver = false;
-        this.won = false;
-        
-        this.updateDisplay();
-        this.render();
-    }
-
-    getRow(row) {
-        return this.grid.slice(row * this.gridSize, (row + 1) * this.gridSize);
-    }
-
-    setRow(row, arr) {
-        for (let i = 0; i < this.gridSize; i++) {
-            this.grid[row * this.gridSize + i] = arr[i];
-        }
-    }
-
-    getColumn(col) {
-        const result = [];
-        for (let i = 0; i < this.gridSize; i++) {
-            result.push(this.grid[i * this.gridSize + col]);
-        }
-        return result;
-    }
-
-    setColumn(col, arr) {
-        for (let i = 0; i < this.gridSize; i++) {
-            this.grid[i * this.gridSize + col] = arr[i];
-        }
-    }
-
-    updateDisplay() {
-        this.scoreDisplay.textContent = this.score;
-        this.movesDisplay.textContent = this.moves;
-        
-        if (this.score > this.highScore) {
-            this.highScore = this.score;
-            localStorage.setItem('2048-highscore', this.highScore);
-            this.highScoreDisplay.textContent = this.highScore;
-            if (window.saveScoreIfHigher) window.saveScoreIfHigher();
-        }
-
-        // Update undo button state
-        this.undoBtn.disabled = this.history.length === 0;
-    }
-
-    render() {
-        this.gameBoard.innerHTML = '';
-        
-        for (let i = 0; i < this.gridSize; i++) {
-            for (let j = 0; j < this.gridSize; j++) {
-                const idx = i * this.gridSize + j;
-                const value = this.grid[idx];
-                
-                if (value !== 0) {
-                    const tile = document.createElement('div');
-                    tile.className = `tile tile-${value}`;
-                    tile.textContent = value;
-                    tile.style.left = `${j * 25 + 2.5}%`;
-                    tile.style.top = `${i * 25 + 2.5}%`;
-                    tile.style.width = '22%';
-                    tile.style.height = '22%';
-                    
-                    // Add animation class
-                    if (value === 2 || value === 4) {
-                        tile.classList.add('new');
-                    }
-                    
-                    // Add merge animation class
-                    if (this.mergedPositions && this.mergedPositions.includes(idx)) {
-                        tile.classList.add('merge');
-                    }
-                    
-                    this.gameBoard.appendChild(tile);
-                }
-            }
-        }
-        
-        // Create ripples at merged positions after render
-        if (this.mergedPositions && this.mergedPositions.length > 0) {
-            setTimeout(() => {
-                this.mergedPositions.forEach(idx => {
-                    this.createRippleAtIndex(idx);
-                });
-                this.mergedPositions = [];
-            }, 50);
-        }
-    }
-
-    showGameOverModal(won) {
-        const modalTitle = document.getElementById('modalTitle');
-        const finalScore = document.getElementById('finalScore');
-        const finalMoves = document.getElementById('finalMoves');
-        const modalHighScore = document.getElementById('modalHighScore');
-        
-        if (won) {
-            modalTitle.textContent = '🎉 You Won!';
-            modalTitle.style.color = '#00D4FF';
-        } else {
-            modalTitle.textContent = 'Game Over!';
-            modalTitle.style.color = '#667eea';
-        }
-        
-        finalScore.textContent = this.score;
-        finalMoves.textContent = this.moves;
-        modalHighScore.textContent = this.highScore;
-        if (window.saveScoreIfHigher) window.saveScoreIfHigher();
-        this.gameOverModal.classList.add('show');
-        this.modalOverlay.classList.add('show');
-    }
-
-    closeModal() {
-        this.gameOverModal.classList.remove('show');
-        this.modalOverlay.classList.remove('show');
-        
-        if (this.gameOver || this.won) {
-            this.newGame();
-        }
-    }
-
-    createRipple(event) {
-        if (!event) return;
-        
-        const ripple = document.createElement('div');
-        ripple.className = 'ripple';
-        
-        const rect = event.target.getBoundingClientRect();
-        const x = event.clientX - rect.left - rect.width / 2;
-        const y = event.clientY - rect.top - rect.height / 2;
-        
-        ripple.style.left = event.clientX + 'px';
-        ripple.style.top = event.clientY + 'px';
-        ripple.style.transform = 'translate(-50%, -50%)';
-        
-        document.getElementById('rippleContainer').appendChild(ripple);
-        
-        setTimeout(() => ripple.remove(), 600);
-    }
-
-    createMergeRipple() {
-        const gameBoardRect = this.gameBoard.getBoundingClientRect();
-        const ripple = document.createElement('div');
-        ripple.className = 'merge-ripple';
-        
-        // Create ripple at random position on game board
-        const x = gameBoardRect.left + gameBoardRect.width / 2;
-        const y = gameBoardRect.top + gameBoardRect.height / 2;
-        
-        ripple.style.left = x + 'px';
-        ripple.style.top = y + 'px';
-        ripple.style.transform = 'translate(-50%, -50%)';
-        
-        document.getElementById('rippleContainer').appendChild(ripple);
-        
-        setTimeout(() => ripple.remove(), 500);
-    }
-
-    createRippleAtIndex(data) {
-    const { index, value } = data;
-
-    const row = Math.floor(index / this.gridSize);
-    const col = index % this.gridSize;
-
-    const boardRect = this.gameBoard.getBoundingClientRect();
-    const tileSize = boardRect.width / this.gridSize;
-
-    const x = boardRect.left + col * tileSize + tileSize / 2;
-    const y = boardRect.top + row * tileSize + tileSize / 2;
-
-    const ripple = document.createElement('div');
-    ripple.className = 'merge-ripple';
-
-    // ripple size based on tile value
-    const size = Math.min(180, 60 + Math.log2(value) * 20);
-    ripple.style.width = ripple.style.height = `${size}px`;
-
-    ripple.style.left = `${x}px`;
-    ripple.style.top = `${y}px`;
-
-    document.getElementById('rippleContainer').appendChild(ripple);
-
-    setTimeout(() => ripple.remove(), 600);
-}
-
-}
-
-// Initialize game when DOM is loaded
-document.addEventListener('DOMContentLoaded', () => {
-    new Game2048();
-
-    // Add ripple effect to all buttons
-    document.querySelectorAll('.btn, .set-name-btn, .change-btn').forEach(button => {
-        button.addEventListener('click', function(e) {
-            const ripple = document.createElement('div');
-            ripple.className = 'ripple';
-            ripple.style.left = e.clientX + 'px';
-            ripple.style.top = e.clientY + 'px';
-            ripple.style.transform = 'translate(-50%, -50%)';
-            document.getElementById('rippleContainer').appendChild(ripple);
-            
-            setTimeout(() => ripple.remove(), 600);
-        });
     });
-});
+
+    // Swipe (touch, pen or mouse drag) on the board only, so the page still scrolls.
+    let start = null;
+    boardEl.addEventListener('pointerdown', (e) => {
+        if (!e.isPrimary) return;
+        start = { x: e.clientX, y: e.clientY };
+        boardEl.setPointerCapture(e.pointerId);
+    });
+    boardEl.addEventListener('pointerup', (e) => {
+        if (!start || !e.isPrimary) return;
+        const dx = e.clientX - start.x;
+        const dy = e.clientY - start.y;
+        start = null;
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 30) return;
+        if (Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? 'right' : 'left');
+        else move(dy > 0 ? 'down' : 'up');
+    });
+    boardEl.addEventListener('pointercancel', () => { start = null; });
+
+    $('newGameBtn').addEventListener('click', newGame);
+    $('undoBtn').addEventListener('click', undo);
+    $('playAgainBtn').addEventListener('click', newGame);
+    $('modalUndoBtn').addEventListener('click', undo);
+    $('keepGoingBtn').addEventListener('click', closeModal);
+
+    // Theme
+    const root = document.documentElement;
+    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    root.dataset.theme = store.get('2048-theme') || (prefersDark ? 'dark' : 'light');
+    $('themeBtn').addEventListener('click', () => {
+        root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+        store.set('2048-theme', root.dataset.theme);
+    });
+
+    for (let i = 0; i < Logic.SIZE * Logic.SIZE; i++) {
+        $('cells').appendChild(document.createElement('div'));
+    }
+
+    const data = savedGame();
+    if (data) resume(data);
+    else newGame();
+})();

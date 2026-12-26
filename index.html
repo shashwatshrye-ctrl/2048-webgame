@@ -2,118 +2,97 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="2048">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="description" content="Play 2048 in your browser. Slide the tiles, merge the numbers, reach 2048.">
     <meta name="theme-color" content="#667eea">
-    <title>2048 Game</title>
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="2048">
+    <title>2048 — Join the tiles</title>
+    <link rel="icon" href="icon.svg" type="image/svg+xml">
+    <link rel="manifest" href="manifest.webmanifest">
     <link rel="stylesheet" href="style.css">
-    <!-- Firebase App (the core Firebase SDK) -->
-    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-auth-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-firestore-compat.js"></script>
-    <script src="firebase-config.js"></script>
-    <script src="auth-leaderboard.js"></script>
 </head>
 <body>
-    <div class="container">
-        <!-- Google Login Section -->
-        <div class="google-auth" style="text-align:center; margin-bottom:18px;">
-            <button id="googleLoginBtn" class="btn" style="margin-right:10px;">Sign in with Google</button>
-            <button id="googleLogoutBtn" class="btn" style="display:none;">Logout</button>
-            <span id="userWelcome" style="margin-left:10px; font-weight:600;"></span>
-        </div>
-        <!-- Header -->
-        <div class="header">
-            <div class="title-section">
+    <main class="app">
+        <header class="header">
+            <div>
                 <h1 class="title">2048</h1>
                 <p class="subtitle">Join the tiles, get to 2048!</p>
             </div>
-            <div class="player-section">
-                <div class="player-input-wrapper" id="playerInputWrapper">
-                    <input type="text" id="playerName" class="player-input" placeholder="Enter your name" maxlength="20">
-                    <button class="set-name-btn" id="setNameBtn">Set Name</button>
-                </div>
-                <div class="player-display" id="playerDisplay" style="display: none;">
-                    <span class="player-label">Player:</span>
-                    <span class="player-name" id="displayName">Player</span>
-                    <button class="change-btn" id="changeNameBtn">Change</button>
-                </div>
+            <div class="header-actions">
+                <span class="user" id="userWelcome"></span>
+                <button type="button" class="btn btn-ghost" id="loginBtn" hidden>Sign in with Google</button>
+                <button type="button" class="btn btn-ghost" id="logoutBtn" hidden>Sign out</button>
+                <button type="button" class="btn btn-ghost btn-icon" id="themeBtn" aria-label="Toggle dark mode">🌓</button>
             </div>
-        </div>
+        </header>
 
-        <!-- Stats Section -->
-        <div class="stats-section">
-            <div class="stat-box">
-                <div class="stat-label">Score</div>
-                <div class="stat-value" id="score">0</div>
+        <section class="stats" aria-label="Score">
+            <div class="stat">
+                <span class="stat-label">Score</span>
+                <span class="stat-value" id="score">0</span>
+                <span class="stat-gain" id="scoreGain" aria-hidden="true"></span>
             </div>
-            <div class="stat-box">
-                <div class="stat-label">High Score</div>
-                <div class="stat-value" id="highScore">0</div>
+            <div class="stat">
+                <span class="stat-label">Best</span>
+                <span class="stat-value" id="highScore">0</span>
             </div>
-            <div class="stat-box">
-                <div class="stat-label">Moves</div>
-                <div class="stat-value" id="moves">0</div>
+            <div class="stat">
+                <span class="stat-label">Moves</span>
+                <span class="stat-value" id="moves">0</span>
             </div>
-        </div>
+        </section>
 
-
-        <!-- Game Board -->
-        <div class="game-wrapper">
-            <div class="game-board" id="gameBoard">
-                <!-- Tiles will be generated here -->
-            </div>
-        </div>
-
-        <!-- Leaderboard -->
-        <div class="leaderboard-section" style="margin: 32px 0 0 0;">
-            <h2 style="text-align:center; color:#667eea; margin-bottom:10px;">🏆 Leaderboard</h2>
-            <table id="leaderboard" style="width:100%; background:rgba(255,255,255,0.7); border-radius:12px; overflow:hidden;">
-                <thead>
-                    <tr style="background:rgba(102,126,234,0.12); color:#764ba2;">
-                        <th style="padding:8px;">Rank</th>
-                        <th style="padding:8px;">Player</th>
-                        <th style="padding:8px;">Score</th>
-                    </tr>
-                </thead>
-                <tbody id="leaderboardBody">
-                    <!-- Leaderboard rows will be inserted here -->
-                </tbody>
-            </table>
-        </div>
-
-        <!-- Controls -->
         <div class="controls">
-            <button class="btn btn-new-game" id="newGameBtn">New Game</button>
-            <button class="btn btn-undo" id="undoBtn">Undo</button>
-            <p class="instructions">
-                <strong>How to Play:</strong> Use arrow keys or swipe to move tiles. When two tiles with the same number touch, they merge into one!
-            </p>
+            <button type="button" class="btn" id="newGameBtn">New game</button>
+            <button type="button" class="btn" id="undoBtn" disabled>Undo</button>
         </div>
 
-        <!-- Game Over Modal -->
-        <div class="modal" id="gameOverModal">
-            <div class="modal-content">
-                <h2 class="modal-title" id="modalTitle">Game Over!</h2>
-                <div class="modal-stats">
-                    <p><strong>Final Score:</strong> <span id="finalScore">0</span></p>
-                    <p><strong>Moves Made:</strong> <span id="finalMoves">0</span></p>
-                    <p><strong>High Score:</strong> <span id="modalHighScore">0</span></p>
-                </div>
-                <button class="btn btn-modal" id="playAgainBtn">Play Again</button>
-            </div>
+        <div class="board" id="board" tabindex="0" role="application" aria-label="2048 board. Use arrow keys to move tiles.">
+            <div class="cells" id="cells" aria-hidden="true"></div>
+            <div class="tiles" id="tiles" aria-hidden="true"></div>
         </div>
+        <p class="sr-only" id="announcer" aria-live="polite"></p>
 
+        <p class="instructions">
+            <strong>How to play:</strong> Use arrow keys or WASD, or swipe the board. Tiles with the same number merge.
+            Press <kbd>Z</kbd> to undo.
+        </p>
 
-        <div class="modal-overlay" id="modalOverlay"></div>
-    </div>
+        <section class="leaderboard" aria-labelledby="leaderboardTitle">
+            <h2 id="leaderboardTitle">🏆 Leaderboard</h2>
+            <form class="name-form" id="nameForm">
+                <label for="playerName">Playing as</label>
+                <input type="text" id="playerName" maxlength="20" placeholder="Your name" autocomplete="nickname">
+                <button type="submit" class="btn btn-small">Save</button>
+            </form>
+            <p class="note" id="leaderboardNote"></p>
+            <table>
+                <thead>
+                    <tr><th>Rank</th><th>Player</th><th>Score</th></tr>
+                </thead>
+                <tbody id="leaderboardBody"></tbody>
+            </table>
+        </section>
+    </main>
 
- 
-    <div id="rippleContainer"></div>
+    <dialog class="modal" id="modal" aria-labelledby="modalTitle">
+        <h2 id="modalTitle">Game over</h2>
+        <dl class="modal-stats">
+            <dt>Score</dt><dd id="finalScore">0</dd>
+            <dt>Moves</dt><dd id="finalMoves">0</dd>
+            <dt>Best</dt><dd id="modalHighScore">0</dd>
+        </dl>
+        <div class="modal-actions">
+            <button type="button" class="btn" id="keepGoingBtn">Keep going</button>
+            <button type="button" class="btn" id="modalUndoBtn">Undo last move</button>
+            <button type="button" class="btn" id="playAgainBtn">New game</button>
+        </div>
+    </dialog>
 
+    <script src="firebase-config.js"></script>
+    <script src="logic.js"></script>
+    <script src="leaderboard.js"></script>
     <script src="script.js"></script>
-
 </body>
 </html>
