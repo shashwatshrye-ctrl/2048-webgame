@@ -58,8 +58,17 @@
             ? 'Online top 10. Your best score is submitted automatically.'
             : 'Online top 10. Sign in to get on the board.';
         db.collection('leaderboard').orderBy('score', 'desc').limit(10).get()
-            .then((snapshot) => show(snapshot.docs.map((doc) => doc.data())))
-            .catch(() => show([{ empty: 'Could not load the online leaderboard.' }]));
+            .then((snapshot) => {
+                // Offline or refused, Firestore answers from its empty cache instead of failing.
+                if (snapshot.empty && snapshot.metadata.fromCache) showOffline();
+                else show(snapshot.docs.map((doc) => doc.data()));
+            })
+            .catch(showOffline);
+    }
+
+    function showOffline() {
+        $('leaderboardNote').textContent = 'Online leaderboard unavailable. Showing scores on this device.';
+        show(localScores());
     }
 
     function submit() {
@@ -88,6 +97,15 @@
         submit().then(render);
     }
 
+    const SIGN_IN_ERRORS = {
+        'auth/popup-blocked': 'Your browser blocked the sign-in window. Allow pop-ups for this site and try again.',
+        'auth/unauthorized-domain': 'Google sign-in is not enabled for this web address yet.',
+        'auth/operation-not-allowed': 'Google sign-in is turned off for this game.',
+        'auth/network-request-failed': 'No connection. Check your internet and try again.'
+    };
+    // The player closed the window themselves: nothing to report.
+    const SIGN_IN_CANCELLED = ['auth/popup-closed-by-user', 'auth/cancelled-popup-request'];
+
     function loadScript(src) {
         return new Promise((resolve, reject) => {
             const script = document.createElement('script');
@@ -109,7 +127,10 @@
 
         $('loginBtn').addEventListener('click', () => {
             auth.signInWithPopup(new firebase.auth.GoogleAuthProvider())
-                .catch((error) => { $('leaderboardNote').textContent = 'Sign-in failed: ' + error.message; });
+                .catch((error) => {
+                    if (SIGN_IN_CANCELLED.includes(error.code)) return;
+                    $('leaderboardNote').textContent = SIGN_IN_ERRORS[error.code] || 'Sign-in failed: ' + error.message;
+                });
         });
         $('logoutBtn').addEventListener('click', () => auth.signOut());
         auth.onAuthStateChanged((current) => {
